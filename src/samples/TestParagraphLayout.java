@@ -5,6 +5,7 @@ import org.terifan.pdfwriter.Alignment;
 import org.terifan.pdfwriter.Color;
 import org.terifan.pdfwriter.ExtendedFont;
 import org.terifan.pdfwriter.Font;
+import org.terifan.pdfwriter.Insets;
 import org.terifan.pdfwriter.PDFWriter;
 import org.terifan.pdfwriter.Page;
 import org.terifan.pdfwriter.Paragraph;
@@ -54,6 +55,12 @@ public class TestParagraphLayout
 					page.append(new TextArea(5, 690, w, 600, parapgraphs[1].setAlignment(Alignment.CENTER)).setBackground(Color.CYAN));
 					page.append(new TextArea(5, 590, w, 500, parapgraphs[2].setAlignment(Alignment.RIGHT)).setBackground(Color.CYAN));
 					page.append(new TextArea(5, 490, w, 400, parapgraphs[3].setAlignment(Alignment.JUSTIFY)).setBackground(Color.CYAN));
+					page.append(new TextArea(5, 390, w / 4, 200,
+						new Paragraph(new Span(style[1], "Apple"), new Span(style[2], "7"), new Span(style[0], " units")).setAlignment(Alignment.SPLIT),
+						new Paragraph(new Span(style[1], "Banana"), new Span(style[2], "15"), new Span(style[0], " units")).setAlignment(Alignment.SPLIT),
+						new Paragraph(new Span(style[1], "Grape"), new Span(style[2], "1"), new Span(style[0], " units")).setAlignment(Alignment.SPLIT),
+						new Paragraph(new Span(style[1], "Lemon"), new Span(style[2], "9"), new Span(style[0], " units")).setAlignment(Alignment.SPLIT)
+					).setBackground(Color.CYAN));
 				}
 			}
 		}

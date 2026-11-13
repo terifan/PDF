@@ -4,6 +4,9 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertTrue;
 import org.testng.annotations.Test;
@@ -12,6 +15,74 @@ import samples.TestMultipleFonts;
 
 public class PDFWriterNGTest
 {
+	private static double[] textStarts(String aOutput)
+	{
+		Matcher matcher = Pattern.compile("Tm\\s+(-?[0-9.]+)\\s+-?[0-9.]+\\s+Td").matcher(aOutput);
+		ArrayList<Double> positions = new ArrayList<>();
+		while (matcher.find())
+		{
+			positions.add(Double.valueOf(matcher.group(1)));
+		}
+		return positions.stream().mapToDouble(Double::doubleValue).toArray();
+	}
+
+
+	@Test
+	public void testSplitAlignmentInAreas() throws IOException
+	{
+		Style style = new Style(new ExtendedFont(TestMultipleFonts.class.getResourceAsStream("resources/VendSans-Regular.ttf").readAllBytes()), 12);
+		try (PDFWriter pdf = new PDFWriter(new ByteArrayOutputStream()); Page page = pdf.addPage())
+		{
+			for (boolean contentArea : new boolean[]{false, true})
+			{
+				Paragraph paragraph = new Paragraph(new Span(style, ""), new Span(style, "label"), new Span(style, "text1"), new Span(style, "text2"))
+					.setMarginLeft(7).setMarginRight(11).setAlignment(Alignment.SPLIT);
+				Producer area = contentArea
+					? new ContentArea(10, 100, 210, 0, new ContentStream().add(paragraph))
+					: new TextArea(10, 100, 210, 0, paragraph);
+				double[] x = textStarts(area.produce(pdf, page));
+				assertEquals(x.length, 3);
+				assertEquals(x[0], 17, 0.02);
+				assertEquals(x[1], 199 - style.measureText("text1text2", 0, 10), 0.02);
+				assertEquals(x[2], 199 - style.measureText("text2", 0, 5), 0.02);
+			}
+		}
+	}
+
+
+	@Test
+	public void testSplitAlignmentAfterPartialLayout() throws IOException
+	{
+		Style style = new Style(new ExtendedFont(TestMultipleFonts.class.getResourceAsStream("resources/VendSans-Regular.ttf").readAllBytes()), 12).setLineGap(0.0);
+		try (PDFWriter pdf = new PDFWriter(new ByteArrayOutputStream()); Page page = pdf.addPage())
+		{
+			Paragraph paragraph = new Paragraph(new Span(style, "key"), new Span(style, "value")).setAlignment(Alignment.SPLIT);
+			double width = Math.max(style.measureText("key", 0, 3), style.measureText("value", 0, 5)) + 1;
+			paragraph.layout(10, 10 + width);
+			paragraph.produce(pdf, new Output(), page, 100, 10, 100 - style.getLineHeight(), 10 + width);
+			paragraph.layout(30, 130);
+			Output remaining = new Output();
+			paragraph.produce(pdf, remaining, page, 100, 30, 0, 130);
+			double[] x = textStarts(remaining.toString());
+			assertEquals(x.length, 1);
+			assertEquals(x[0], 130 - style.measureText("value", 0, 5), 0.02);
+
+			Paragraph leftContinuation = new Paragraph(new Span(style, "first\nsecond"), new Span(style, "value")).setAlignment(Alignment.SPLIT);
+			leftContinuation.layout(10, 110);
+			Output first = new Output();
+			leftContinuation.produce(pdf, first, page, 100, 30, 100 - style.getLineHeight(), 130);
+			assertEquals(textStarts(first.toString())[0], 30, 0.02);
+			leftContinuation.layout(30, 130);
+			Output continuation = new Output();
+			leftContinuation.produce(pdf, continuation, page, 100, 30, 0, 130);
+			x = textStarts(continuation.toString());
+			assertEquals(x.length, 2);
+			assertEquals(x[0], 30, 0.02);
+			assertEquals(x[1], 130 - style.measureText("value", 0, 5), 0.02);
+		}
+	}
+
+
 	@Test
 	public void testParagraphLineBreaksAndNarrowWrapping() throws IOException
 	{
@@ -47,6 +118,82 @@ public class PDFWriterNGTest
 		Paragraph wrappedWords = new Paragraph(style, "a a");
 		wrappedWords.layout(0, narrowWidth);
 		assertEquals(wrappedWords.getLayoutHeight(), style.getLineHeight() * 2, 0.001);
+	}
+
+
+	@Test
+	public void testParagraphNoWrapClipsAndKeepsExplicitLines() throws IOException
+	{
+		Style style = new Style(new ExtendedFont(TestMultipleFonts.class.getResourceAsStream("resources/VendSans-Regular.ttf").readAllBytes()), 12)
+			.setLineGap(0.0).setHighlightColor(Color.YELLOW);
+		Paragraph paragraph = new Paragraph(new Span(style, "wide text"), new Span(style, " continues\r"), new Span(style, "\nnext line"))
+			.setMarginLeft(3).setMarginRight(7).setWrapText(false);
+		paragraph.layout(10, 40);
+		assertEquals(paragraph.getLayoutHeight(), style.getLineHeight() * 2, 0.001);
+		assertEquals(paragraph.getLayoutWidth(), 30, 0.001);
+
+		paragraph.layout(10, 40);
+		assertEquals(paragraph.getLayoutHeight(), style.getLineHeight() * 2, 0.001);
+
+		try (PDFWriter pdf = new PDFWriter(new ByteArrayOutputStream()); Page page = pdf.addPage())
+		{
+			Output output = new Output();
+			paragraph.produce(pdf, output, page, 100, 10, 0, 40);
+			String rendered = output.toString();
+			assertEquals(rendered.split("13 0 20 100 re W n", -1).length - 1, 3);
+			assertEquals(rendered.split(" Tj ", -1).length - 1, "wide text continuesnext line".length());
+			assertTrue(paragraph.isConsumed());
+
+			Paragraph continuation = new Paragraph(style, "first line\n\nlast line").setWrapText(false);
+			continuation.layout(10, 40);
+			continuation.produce(pdf, new Output(), page, 100, 10, 100 - style.getLineHeight(), 40);
+			continuation.layout(10, 40);
+			assertEquals(continuation.getLayoutHeight(), style.getLineHeight() * 2, 0.001);
+			continuation.produce(pdf, new Output(), page, 100, 10, 0, 40);
+			assertTrue(continuation.isConsumed());
+
+			Paragraph cell = new Paragraph(style, "wide text\nnext line").setWrapText(false);
+			Table table = new Table(1, 1).add(new TableRow(new TableCell(cell), new TableCell(new Paragraph(style, "neighbor"))));
+			table.layout(10, 70);
+			assertEquals(table.getLayoutHeight(), style.getLineHeight() * 2, 0.001);
+			Output tableOutput = new Output();
+			table.produce(pdf, tableOutput, page, 100, 10, 0, 70);
+			assertEquals(table.getLayoutHeight(), style.getLineHeight() * 2, 0.001);
+			assertTrue(tableOutput.toString().contains("10 0 30 100 re W n"));
+			assertTrue(cell.isConsumed());
+		}
+
+		paragraph.reuseContent();
+		paragraph.layout(10, 10);
+		assertEquals(paragraph.getLayoutHeight(), style.getLineHeight() * 2, 0.001);
+		assertEquals(paragraph.getLayoutWidth(), 0, 0.001);
+	}
+
+
+	@Test
+	public void testParagraphNoWrapAlignmentAndDefaultWrapping() throws IOException
+	{
+		Style style = new Style(new ExtendedFont(TestMultipleFonts.class.getResourceAsStream("resources/VendSans-Regular.ttf").readAllBytes()), 12).setLineGap(0.0);
+		String text = "a long line of text";
+		Paragraph wrapped = new Paragraph(style, text);
+		wrapped.layout(0, 30);
+		assertTrue(wrapped.getLayoutHeight() > style.getLineHeight());
+
+		try (PDFWriter pdf = new PDFWriter(new ByteArrayOutputStream()); Page page = pdf.addPage())
+		{
+			for (Alignment alignment : new Alignment[]{Alignment.LEFT, Alignment.CENTER, Alignment.RIGHT})
+			{
+				Paragraph paragraph = new Paragraph(style, text).setWrapText(false).setAlignment(alignment);
+				paragraph.layout(10, 40);
+				Output output = new Output();
+				paragraph.produce(pdf, output, page, 100, 10, 0, 40);
+				double expected = alignment == Alignment.LEFT ? 10 : alignment == Alignment.CENTER
+					? 25 - style.measureText(text, 0, text.length()) / 2
+					: 40 - style.measureText(text, 0, text.length());
+				assertEquals(textStarts(output.toString())[0], expected, 0.02);
+				assertTrue(output.toString().contains("10 0 30 100 re W n"));
+			}
+		}
 	}
 
 

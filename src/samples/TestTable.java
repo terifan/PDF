@@ -93,6 +93,7 @@ public class TestTable
 				Style style0 = new Style().setFont(fonts[0]).setSize(12).setTextColor(Color.BLACK);
 				table.add(new TableRow(new TableCell(new Paragraph(new Span(style0, "test"))), new TableCell(new Paragraph(new Span(style0, "test"))), new TableCell(new Paragraph(new Span(style0, "test")))).setBorder(Color.BLUE, new Insets(1, 0, 0, 0)));
 				table.add(new TableRow(new TableCell(new Paragraph(new Span(style0, "0test 1test 2test 3test 4test 5test 6test"))), new TableCell(new Paragraph(new Span(style0, "test"))), new TableCell(new Paragraph(new Span(style0, "test")))).setBorder(Color.BLUE, new Insets(1, 0, 0, 0)));
+				table.add(new TableRow(new TableCell(new Paragraph(new Span(style0, "0test 1test 2test 3test 4test 5test 6test")).setWrapText(false)), new TableCell(new Paragraph(new Span(style0, "test"))), new TableCell(new Paragraph(new Span(style0, "test")))).setBorder(Color.BLUE, new Insets(1, 0, 0, 0)));
 				table.add(new TableRow(new TableCell(new Paragraph(new Span(style0, "test"))), new TableCell(new Paragraph(new Span(style0, "test"))), new TableCell(new Paragraph(new Span(style0, "test")))).setBorder(Color.BLUE, new Insets(1, 0, 0, 0)));
 				table.add(new TableRow(new TableCell(new Paragraph(new Span(style0, "test"))), new TableCell(new Paragraph(new Span(style0, "test"))), new TableCell(new Paragraph(new Span(style0, "test")))).setBorder(Color.BLUE, new Insets(1, 0, 0, 0)));
 

@@ -4,6 +4,8 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import static org.terifan.pdfwriter.Utilities.renderRectangle;
 
@@ -11,13 +13,15 @@ import static org.terifan.pdfwriter.Utilities.renderRectangle;
 public class Paragraph implements Content, Cloneable
 {
 	private ArrayList<Span> mSpans;
-	private Span mSplitSpan;
+	private Set<Span> mSplitSpans;
 	private Alignment mAlignment;
 	private VerticalAlignment mVerticalAlignment;
 	private double mHeight;
 	private Insets mMargins;
 	private double mWidth;
+	private double mLayoutLeft;
 	private ArrayList<Row> mLayout;
+	private boolean mWrapText;
 
 	private Insets mBorderThickness;
 	private Color mBorderColor;
@@ -31,6 +35,7 @@ public class Paragraph implements Content, Cloneable
 		mAlignment = Alignment.LEFT;
 		mMargins = new Insets();
 		mVerticalAlignment = VerticalAlignment.BASELINE;
+		mWrapText = true;
 	}
 
 
@@ -219,6 +224,23 @@ public class Paragraph implements Content, Cloneable
 	}
 
 
+	public boolean isWrapText()
+	{
+		return mWrapText;
+	}
+
+
+	/**
+	 * Controls automatic wrapping. When disabled, text and span decorations are
+	 * clipped to the paragraph's horizontal content bounds; explicit line breaks remain.
+	 */
+	public Paragraph setWrapText(boolean aWrapText)
+	{
+		mWrapText = aWrapText;
+		return this;
+	}
+
+
 	@Override
 	public double getLayoutWidth()
 	{
@@ -262,6 +284,17 @@ public class Paragraph implements Content, Cloneable
 		double nextOffsetY = aBoundsTop - mMargins.top();
 
 		renderRectangle(null, aPage, fillOutput, lineOutput, aBoundsLeft, aBoundsTop, aBoundsRight, Math.max(aBoundsTop - mHeight, aBoundsBottom), mFillColor, mBorderThickness, mBorderPattern, mBorderColor);
+
+		if (!mWrapText)
+		{
+			double clipLeft = aBoundsLeft + mMargins.left();
+			double clipWidth = Math.max(0, aBoundsRight - mMargins.right() - clipLeft);
+			for (Output output : new Output[]{fillOutput, lineOutput, textOutput})
+			{
+				output.println("q");
+				output.println("%f %f %f %f re W n", clipLeft, aBoundsBottom, clipWidth, Math.max(0, aBoundsTop - aBoundsBottom));
+			}
+		}
 
 		textOutput.println("q");
 
@@ -322,27 +355,22 @@ public class Paragraph implements Content, Cloneable
 					}
 					case SPLIT:
 					{
-						Span leftSpan = mSplitSpan;
 						Chunk lastRightChunk = null;
 						for (Chunk chunk : row)
 						{
-							if (chunk.span != leftSpan)
+							if (!mSplitSpans.contains(chunk.span))
 							{
 								lastRightChunk = chunk;
 							}
 						}
-						if (lastRightChunk != null)
+						double leftAdjust = aBoundsLeft - mLayoutLeft;
+						double rightAdjust = lastRightChunk == null ? 0 : aBoundsRight - lastRightChunk.xt - mMargins.right();
+						for (Chunk chunk : row)
 						{
-							double adjust = aBoundsRight - lastRightChunk.xt - mMargins.right();
-							for (Chunk chunk : row)
-							{
-								if (chunk.span != leftSpan)
-								{
-									chunk.x0 += adjust;
-									chunk.x1 += adjust;
-									chunk.xt += adjust;
-								}
-							}
+							double adjust = mSplitSpans.contains(chunk.span) ? leftAdjust : rightAdjust;
+							chunk.x0 += adjust;
+							chunk.x1 += adjust;
+							chunk.xt += adjust;
 						}
 						break;
 					}
@@ -505,6 +533,13 @@ public class Paragraph implements Content, Cloneable
 		textOutput.println("Q");
 		textOutput.println("EMC");
 
+		if (!mWrapText)
+		{
+			fillOutput.println("Q");
+			lineOutput.println("Q");
+			textOutput.println("Q");
+		}
+
 		aOutput.append(fillOutput);
 		aOutput.append(lineOutput);
 		aOutput.append(textOutput);
@@ -521,10 +556,19 @@ public class Paragraph implements Content, Cloneable
 		rows.add(currentRow);
 
 		ArrayList<Span> spans = new ArrayList<>();
+		Set<Span> splitSpans = new HashSet<>();
 
 		if (mLayout == null)
 		{
 			spans.addAll(mSpans);
+			for (Span span : spans)
+			{
+				if (span.getText() != null && !span.getText().isEmpty())
+				{
+					splitSpans.add(span);
+					break;
+				}
+			}
 		}
 		else
 		{
@@ -532,7 +576,16 @@ public class Paragraph implements Content, Cloneable
 			{
 				for (Chunk chunk : row)
 				{
-					spans.add(new Span(chunk.span.getStyle(), chunk.span.getText().substring(chunk.offset, chunk.offset + chunk.length)));
+					Span span = new Span(chunk.span.getStyle(), chunk.span.getText().substring(chunk.offset, chunk.offset + chunk.length));
+					spans.add(span);
+					if (mSplitSpans.contains(chunk.span))
+					{
+						splitSpans.add(span);
+					}
+				}
+				if (!mWrapText && row.lineBreakStyle != null)
+				{
+					spans.add(new Span(row.lineBreakStyle, "\n"));
 				}
 			}
 		}
@@ -544,15 +597,8 @@ public class Paragraph implements Content, Cloneable
 			return;
 		}
 
-		mSplitSpan = null;
-		for (Span span : spans)
-		{
-			if (span.getText() != null && !span.getText().isEmpty())
-			{
-				mSplitSpan = span;
-				break;
-			}
-		}
+		mSplitSpans = splitSpans;
+		mLayoutLeft = aBoundsLeft;
 
 		double screenX = aBoundsLeft + mMargins.left();
 		boolean endedWithLineBreak = false;
@@ -600,6 +646,7 @@ public class Paragraph implements Content, Cloneable
 					double emptyLineHeight = styleMargins.vertical() + style.getLineHeight() + borderThickness.vertical();
 					currentRow.minimumHeight = Math.max(currentRow.minimumHeight, emptyLineHeight);
 					currentRow.minimumGap = Math.max(currentRow.minimumGap, style.getLineGap());
+					currentRow.lineBreakStyle = style;
 					currentRow = new Row();
 					currentRow.minimumHeight = emptyLineHeight;
 					currentRow.minimumGap = style.getLineGap();
@@ -620,7 +667,7 @@ public class Paragraph implements Content, Cloneable
 
 				double x0 = screenX + borderThickness.left();
 				double x1 = aBoundsRight - mMargins.right() - borderThickness.right();
-				int charLen = findSpanCutoff(span, charOffset, x0, oBreakLine, x1, currentRow.isEmpty());
+				int charLen = findSpanCutoff(span, charOffset, x0, oBreakLine, x1, currentRow.isEmpty(), mWrapText);
 
 				if (charLen == 0)
 				{
@@ -722,6 +769,14 @@ public class Paragraph implements Content, Cloneable
 		}
 
 		mWidth += mMargins.left() + mMargins.right();
+		if (!mWrapText)
+		{
+			mWidth = Math.min(mWidth, Math.max(0, aBoundsRight - aBoundsLeft));
+		}
+		if (mAlignment == Alignment.SPLIT)
+		{
+			mWidth = Math.max(mWidth, aBoundsRight - aBoundsLeft);
+		}
 	}
 
 
@@ -739,7 +794,7 @@ public class Paragraph implements Content, Cloneable
 	}
 
 
-	private static int findSpanCutoff(Span aSpan, int aTextOffset, double aOffsetX, AtomicBoolean oBreakLine, double aLimitX, boolean aFirstWord)
+	private static int findSpanCutoff(Span aSpan, int aTextOffset, double aOffsetX, AtomicBoolean oBreakLine, double aLimitX, boolean aFirstWord, boolean aWrapText)
 	{
 		int len = -1;
 
@@ -751,7 +806,7 @@ public class Paragraph implements Content, Cloneable
 				return i - 1;
 			}
 
-			if (aOffsetX + aSpan.getStyle().measureText(aSpan.getText(), aTextOffset, i) > aLimitX)
+			if (aWrapText && aOffsetX + aSpan.getStyle().measureText(aSpan.getText(), aTextOffset, i) > aLimitX)
 			{
 				oBreakLine.set(true);
 				if (len != -1)
@@ -827,6 +882,7 @@ public class Paragraph implements Content, Cloneable
 		double minimumHeight;
 		double minimumGap;
 		boolean softWrapped;
+		Style lineBreakStyle;
 	}
 
 

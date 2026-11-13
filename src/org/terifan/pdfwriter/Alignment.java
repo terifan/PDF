@@ -11,7 +11,8 @@ public enum Alignment
 	 */
 	JUSTIFY,
 	/**
-	 * The first span in a paragraph is left aligned while all remaining spans are right aligned. Useful for key/value text.
+	 * The first non-empty span is left aligned while all remaining spans are
+	 * right aligned as a group within the available width. Useful for key/value text.
 	 */
 	SPLIT
 }
