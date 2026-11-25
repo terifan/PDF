@@ -4,12 +4,15 @@ import java.io.FileOutputStream;
 import org.terifan.pdfwriter.Alignment;
 import org.terifan.pdfwriter.Anchor;
 import org.terifan.pdfwriter.Color;
+import org.terifan.pdfwriter.ContentArea;
+import org.terifan.pdfwriter.ContentStream;
 import org.terifan.pdfwriter.Dictionary;
 import org.terifan.pdfwriter.ExtendedFont;
 import org.terifan.pdfwriter.Font;
 import org.terifan.pdfwriter.PDFWriter;
 import org.terifan.pdfwriter.Page;
 import org.terifan.pdfwriter.Paragraph;
+import org.terifan.pdfwriter.SVG;
 import org.terifan.pdfwriter.Style;
 import org.terifan.pdfwriter.TextArea;
 
@@ -44,6 +47,10 @@ public class TestSingleCenter
 					page.append(new TextArea(0, h, page.getDimension().width, h/2, p1).setAnchor(Anchor.WEST));
 					page.append(new TextArea(0, h, page.getDimension().width, 0, p2).setAnchor(Anchor.CENTER));
 					page.append(new TextArea(0, h/2, page.getDimension().width, 0, p3).setAnchor(Anchor.EAST));
+
+					SVG svg = new SVG(TestSingleCenter.class.getResourceAsStream("meerkatferries_logo.svg").readAllBytes(), 150, 158);
+
+					page.append(new ContentArea(0, h, 150, h - 158, new ContentStream().add(svg)));
 				}
 			}
 		}

@@ -1,24 +1,23 @@
 package org.terifan.pdfwriter;
 
 import java.io.IOException;
-import java.util.UUID;
 
 
 public abstract class Resource
 {
-	private final UUID mUUID;
+	private final KEY mKey;
 	private String mIdentity;
 
 
 	Resource()
 	{
-		mUUID = UUID.randomUUID();
+		mKey = new KEY();
 	}
 
 
-	UUID getUUID()
+	KEY getKEY()
 	{
-		return mUUID;
+		return mKey;
 	}
 
 

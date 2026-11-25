@@ -3,8 +3,8 @@ package org.terifan.pdfwriter;
 import java.awt.Dimension;
 import java.io.IOException;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map.Entry;
-import java.util.UUID;
 
 
 public class Page implements AutoCloseable
@@ -12,13 +12,13 @@ public class Page implements AutoCloseable
 	private final PDFWriter mWriter;
 	private final Dimension mDimension;
 	private StringBuilder mBuffer;
-	private HashMap<String, Resource> mFonts;
-	private HashMap<String, Dictionary> mExtGState;
+	private LinkedHashMap<String, Resource> mFonts;
+	private LinkedHashMap<String, Dictionary> mExtGState;
 	private int mImageCount;
 	private Ref mRefContent;
 	private Dictionary mXObjectResourceDictionary;
 	private Dictionary mResourcesDictionary;
-	private HashMap<UUID, String> mIdentityMap;
+	private HashMap<KEY, String> mIdentityMap;
 	private ObjRef mParent;
 
 
@@ -27,11 +27,11 @@ public class Page implements AutoCloseable
 		mWriter = aWriter;
 		mDimension = aDimension;
 		mBuffer = new StringBuilder();
-		mFonts = new HashMap<>();
+		mFonts = new LinkedHashMap<>();
 		mResourcesDictionary = new Dictionary();
 		mIdentityMap = new HashMap<>();
 		mXObjectResourceDictionary = new Dictionary();
-		mExtGState = new HashMap<>();
+		mExtGState = new LinkedHashMap<>();
 	}
 
 
@@ -55,10 +55,10 @@ public class Page implements AutoCloseable
 
 	public void registerFont(Font aFont) throws IOException
 	{
-		if (!mIdentityMap.containsKey(aFont.getUUID()))
+		if (!mIdentityMap.containsKey(aFont.getKEY()))
 		{
 			String identity = "/f" + mFonts.size();
-			mIdentityMap.put(aFont.getUUID(), identity);
+			mIdentityMap.put(aFont.getKEY(), identity);
 			aFont.setIdentity(identity);
 
 			mWriter.registerFont(aFont);
@@ -69,10 +69,10 @@ public class Page implements AutoCloseable
 
 	public void registerImage(Image aImage) throws IOException
 	{
-		if (!mIdentityMap.containsKey(aImage.getUUID()))
+		if (!mIdentityMap.containsKey(aImage.getKEY()))
 		{
 			String identity = "/im" + mImageCount++;
-			mIdentityMap.put(aImage.getUUID(), identity);
+			mIdentityMap.put(aImage.getKEY(), identity);
 			aImage.setIdentity(identity);
 
 			mXObjectResourceDictionary.put(identity, aImage.print(mWriter));
@@ -83,7 +83,7 @@ public class Page implements AutoCloseable
 	public Ref registerEmbeddedFile(EmbeddedFile aEmbeddedFile) throws IOException
 	{
 		String identity = "/EF" + mImageCount++;
-		mIdentityMap.put(aEmbeddedFile.getUUID(), identity);
+		mIdentityMap.put(aEmbeddedFile.getKEY(), identity);
 		aEmbeddedFile.setIdentity(identity);
 		Ref ref = aEmbeddedFile.print(mWriter);
 		mXObjectResourceDictionary.put(identity, ref);
