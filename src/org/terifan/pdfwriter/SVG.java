@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.xml.XMLConstants;
@@ -26,8 +27,10 @@ import org.xml.sax.helpers.DefaultHandler;
  * commands. SVG pixels are treated as PDF points. Dimensions default to the
  * SVG width and height, or the corresponding viewBox dimensions when absent.
  * Layout scales the viewport down to fit the available width, without enlarging
- * it. The viewBox is centered within the viewport with its aspect ratio
- * preserved. Unsupported SVG features are rejected.
+ * it. The viewBox is positioned within the viewport using the SVG anchor,
+ * centered by default, with its aspect ratio preserved. This anchor is
+ * independent of the content area's anchor. Unsupported SVG features are
+ * rejected.
  */
 public class SVG implements Content
 {
@@ -36,6 +39,7 @@ public class SVG implements Content
 	private final ArrayList<Shape> mShapes = new ArrayList<>();
 	private double mViewX, mViewY, mViewWidth, mViewHeight;
 	private double mWidth, mHeight, mLayoutWidth, mLayoutHeight;
+	private Anchor mAnchor = Anchor.CENTER;
 	private boolean mConsumed;
 
 
@@ -59,6 +63,23 @@ public class SVG implements Content
 		}
 		mWidth = mLayoutWidth = aWidth;
 		mHeight = mLayoutHeight = aHeight;
+	}
+
+
+	public Anchor getAnchor()
+	{
+		return mAnchor;
+	}
+
+
+	/**
+	 * Sets the position of the aspect-ratio-preserved viewBox within the SVG
+	 * viewport. The default is {@link Anchor#CENTER}.
+	 */
+	public SVG setAnchor(Anchor aAnchor)
+	{
+		mAnchor = Objects.requireNonNull(aAnchor, "anchor");
+		return this;
 	}
 
 
@@ -373,8 +394,36 @@ public class SVG implements Content
 			return aBoundsTop;
 		}
 		double scale = Math.min(mLayoutWidth / mViewWidth, mLayoutHeight / mViewHeight);
-		double left = aBoundsLeft + (mLayoutWidth - scale * mViewWidth) / 2;
-		double top = aBoundsTop - (mLayoutHeight - scale * mViewHeight) / 2;
+		double horizontalSpace = mLayoutWidth - scale * mViewWidth;
+		double verticalSpace = mLayoutHeight - scale * mViewHeight;
+		double left = aBoundsLeft;
+		double top = aBoundsTop;
+		switch (mAnchor)
+		{
+			case NORTH:
+			case CENTER:
+			case SOUTH:
+				left += horizontalSpace / 2;
+				break;
+			case NORTH_EAST:
+			case EAST:
+			case SOUTH_EAST:
+				left += horizontalSpace;
+				break;
+		}
+		switch (mAnchor)
+		{
+			case WEST:
+			case CENTER:
+			case EAST:
+				top -= verticalSpace / 2;
+				break;
+			case SOUTH_WEST:
+			case SOUTH:
+			case SOUTH_EAST:
+				top -= verticalSpace;
+				break;
+		}
 		aOutput.println("q");
 		writeNumbers(aOutput, "re W n", aBoundsLeft, aBoundsTop - mLayoutHeight, mLayoutWidth, mLayoutHeight);
 		writeNumbers(aOutput, "cm", scale, 0, 0, -scale, left - scale * mViewX, top + scale * mViewY);

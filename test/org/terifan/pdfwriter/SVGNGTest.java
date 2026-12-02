@@ -74,6 +74,50 @@ public class SVGNGTest
 
 
 	@Test
+	public void testViewportAnchors() throws IOException
+	{
+		Anchor[] anchors = Anchor.values();
+		int[] horizontalOffsets = {0, 50, 100, 0, 50, 100, 0, 50, 100};
+		int[] verticalOffsets = {0, 0, 0, 50, 50, 50, 100, 100, 100};
+		for (int i = 0; i < anchors.length; i++)
+		{
+			SVG horizontal = new SVG(svg("<path d=\"M10 20 L110 70\"/>"), 200, 50).setAnchor(anchors[i]);
+			Output output = new Output();
+			horizontal.produce(null, output, null, 300, 30, 0, 230);
+			assertTrue(output.toString().contains("1 0 0 -1 " + (20 + horizontalOffsets[i]) + " 320 cm\n"), anchors[i].toString());
+
+			SVG vertical = new SVG(svg("<path d=\"M10 20 L110 70\"/>"), 200, 200).setAnchor(anchors[i]);
+			output = new Output();
+			vertical.produce(null, output, null, 300, 30, 0, 230);
+			assertTrue(output.toString().contains("2 0 0 -2 10 " + (340 - verticalOffsets[i]) + " cm\n"), anchors[i].toString());
+		}
+
+		SVG scaled = new SVG(svg("<path d=\"M10 20 L110 70\"/>"), 200, 50).setAnchor(Anchor.EAST);
+		scaled.layout(30, 130);
+		Output output = new Output();
+		assertEquals(scaled.produce(null, output, null, 300, 30, 0, 130), 275, 0.00001);
+		assertTrue(output.toString().contains("30 275 100 25 re W n\n0.5 0 0 -0.5 75 310 cm\n"));
+		assertThrows(NullPointerException.class, () -> scaled.setAnchor(null));
+	}
+
+
+	@Test
+	public void testViewportAndContentAreaAnchorsAreIndependent() throws IOException
+	{
+		SVG svg = new SVG(svg("<path d=\"M10 20 L110 70\"/>"), 200, 50).setAnchor(Anchor.EAST);
+		ContentArea area = new ContentArea(20, 300, 520, 200, new ContentStream().add(svg)).setAnchor(Anchor.WEST);
+		String rendered = area.produce(null, null);
+		assertTrue(rendered.contains("20 225 200 50 re W n\n1 0 0 -1 110 295 cm\n"));
+
+		svg.reuseContent();
+		svg.setAnchor(Anchor.WEST);
+		area.setAnchor(Anchor.EAST);
+		rendered = area.produce(null, null);
+		assertTrue(rendered.contains("319 225 200 50 re W n\n1 0 0 -1 309 295 cm\n"));
+	}
+
+
+	@Test
 	public void testMalformedAndUnsupportedSVG()
 	{
 		assertThrows(IllegalArgumentException.class, () -> new SVG(svg("<path d=\"M0 0 L1\"/>")));
