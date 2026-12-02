@@ -10,7 +10,6 @@ import org.terifan.pdfwriter.Font;
 import org.terifan.pdfwriter.PDFWriter;
 import org.terifan.pdfwriter.Page;
 import org.terifan.pdfwriter.Paragraph;
-import org.terifan.pdfwriter.Span;
 import org.terifan.pdfwriter.Style;
 import org.terifan.pdfwriter.TextArea;
 
