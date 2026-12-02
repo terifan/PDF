@@ -4,6 +4,8 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import static org.terifan.pdfwriter.Utilities.renderRectangle;
 
@@ -11,12 +13,15 @@ import static org.terifan.pdfwriter.Utilities.renderRectangle;
 public class Paragraph implements Content, Cloneable
 {
 	private ArrayList<Span> mSpans;
+	private Set<Span> mSplitSpans;
 	private Alignment mAlignment;
 	private VerticalAlignment mVerticalAlignment;
 	private double mHeight;
 	private Insets mMargins;
 	private double mWidth;
+	private double mLayoutLeft;
 	private ArrayList<Row> mLayout;
+	private boolean mWrapText;
 
 	private Insets mBorderThickness;
 	private Color mBorderColor;
@@ -30,6 +35,7 @@ public class Paragraph implements Content, Cloneable
 		mAlignment = Alignment.LEFT;
 		mMargins = new Insets();
 		mVerticalAlignment = VerticalAlignment.BASELINE;
+		mWrapText = true;
 	}
 
 
@@ -218,6 +224,23 @@ public class Paragraph implements Content, Cloneable
 	}
 
 
+	public boolean isWrapText()
+	{
+		return mWrapText;
+	}
+
+
+	/**
+	 * Controls automatic wrapping. When disabled, text and span decorations are
+	 * clipped to the paragraph's horizontal content bounds; explicit line breaks remain.
+	 */
+	public Paragraph setWrapText(boolean aWrapText)
+	{
+		mWrapText = aWrapText;
+		return this;
+	}
+
+
 	@Override
 	public double getLayoutWidth()
 	{
@@ -260,7 +283,18 @@ public class Paragraph implements Content, Cloneable
 
 		double nextOffsetY = aBoundsTop - mMargins.top();
 
-		renderRectangle(fillOutput, lineOutput, aBoundsLeft, aBoundsTop, aBoundsRight, Math.max(aBoundsTop - mHeight, aBoundsBottom), mFillColor, mBorderThickness, mBorderPattern, mBorderColor);
+		renderRectangle(null, aPage, fillOutput, lineOutput, aBoundsLeft, aBoundsTop, aBoundsRight, Math.max(aBoundsTop - mHeight, aBoundsBottom), mFillColor, mBorderThickness, mBorderPattern, mBorderColor);
+
+		if (!mWrapText)
+		{
+			double clipLeft = aBoundsLeft + mMargins.left();
+			double clipWidth = Math.max(0, aBoundsRight - mMargins.right() - clipLeft);
+			for (Output output : new Output[]{fillOutput, lineOutput, textOutput})
+			{
+				output.println("q");
+				output.println("%f %f %f %f re W n", clipLeft, aBoundsBottom, clipWidth, Math.max(0, aBoundsTop - aBoundsBottom));
+			}
+		}
 
 		textOutput.println("q");
 
@@ -275,13 +309,15 @@ public class Paragraph implements Content, Cloneable
 
 			mLayout.remove(0);
 
+			Chunk firstChunk = row.isEmpty() ? null : row.get(0);
+			Chunk lastChunk = row.isEmpty() ? null : row.get(row.size() - 1);
 			if (mAlignment != null && !row.isEmpty())
 			{
 				switch (mAlignment)
 				{
 					case LEFT:
 					{
-						double adjust = aBoundsLeft - row.get(0).x0 + mMargins.left();
+						double adjust = aBoundsLeft - firstChunk.x0 + mMargins.left();
 						for (Chunk chunk : row)
 						{
 							chunk.x0 += adjust;
@@ -292,7 +328,7 @@ public class Paragraph implements Content, Cloneable
 					}
 					case CENTER:
 					{
-						double adjust = aBoundsRight - row.get(row.size() - 1).xt;
+						double adjust = aBoundsLeft + aBoundsRight - firstChunk.x0 - lastChunk.xt;
 						adjust /= 2;
 						for (Chunk chunk : row)
 						{
@@ -304,8 +340,7 @@ public class Paragraph implements Content, Cloneable
 					}
 					case RIGHT:
 					{
-						double adjust = aBoundsRight - row.get(row.size() - 1).xt;
-						adjust -= mMargins.right();
+						double adjust = aBoundsRight - lastChunk.xt - mMargins.right();
 						for (Chunk chunk : row)
 						{
 							chunk.x0 += adjust;
@@ -314,13 +349,25 @@ public class Paragraph implements Content, Cloneable
 						}
 						break;
 					}
+					case JUSTIFY:
+					{
+						break;
+					}
 					case SPLIT:
 					{
-						double adjust = aBoundsRight - row.get(row.size() - 1).xt;
-						adjust -= mMargins.right();
-						for (int i = row.size() / 2; i < row.size(); i++)
+						Chunk lastRightChunk = null;
+						for (Chunk chunk : row)
 						{
-							Chunk chunk = row.get(i);
+							if (!mSplitSpans.contains(chunk.span))
+							{
+								lastRightChunk = chunk;
+							}
+						}
+						double leftAdjust = aBoundsLeft - mLayoutLeft;
+						double rightAdjust = lastRightChunk == null ? 0 : aBoundsRight - lastRightChunk.xt - mMargins.right();
+						for (Chunk chunk : row)
+						{
+							double adjust = mSplitSpans.contains(chunk.span) ? leftAdjust : rightAdjust;
 							chunk.x0 += adjust;
 							chunk.x1 += adjust;
 							chunk.xt += adjust;
@@ -330,10 +377,12 @@ public class Paragraph implements Content, Cloneable
 				}
 			}
 
+			int justifiedSpaces = mAlignment == Alignment.JUSTIFY && row.softWrapped ? countJustifiableSpaces(row) : 0;
+			double justifiedSpace = justifiedSpaces == 0 ? 0 : Math.max(0, (aBoundsRight - mMargins.right() - lastChunk.xt) / justifiedSpaces);
+			int justifiedSpacesUsed = 0;
+
 			double topMargin = 0;
-			double botMargin = 0;
 			double maxAscent = -100000;
-			double maxDescent = 100000;
 
 			for (Chunk chunk : row)
 			{
@@ -341,9 +390,7 @@ public class Paragraph implements Content, Cloneable
 				Insets margins = style.getMargins(null);
 				Insets thickness = style.getBorderThickness(null);
 				topMargin = Math.max(topMargin, thickness.top() + margins.top());
-				botMargin = Math.max(botMargin, thickness.bottom() + margins.bottom());
 				maxAscent = Math.max(maxAscent, style.getAscent());
-				maxDescent = Math.min(maxDescent, style.getDescent());
 			}
 
 			double top = nextOffsetY;
@@ -356,9 +403,6 @@ public class Paragraph implements Content, Cloneable
 				chunk.y0 = nextOffsetY - maxAscent - style.getAdjust();
 				chunk.y1 = nextOffsetY - maxAscent - style.getAdjust() - row.height;
 				chunk.yt = chunk.y0 - topMargin - style.getAscent();
-//				chunk.x0 += style.getBorderThickness(null).left();
-//				chunk.x1 += style.getBorderThickness(null).left();
-//				chunk.xt += style.getBorderThickness(null).left();
 
 				gap = Math.max(gap, style.getLineGap());
 			}
@@ -374,6 +418,7 @@ public class Paragraph implements Content, Cloneable
 			}
 
 			Color lastColor = null;
+			Dictionary lastTextExtGState = null;
 
 			for (Chunk chunk : row)
 			{
@@ -404,24 +449,29 @@ public class Paragraph implements Content, Cloneable
 					chunk.yt += adjust;
 				}
 
-				renderRectangle(fillOutput, lineOutput, chunk.x0, Math.ceil(top), row.indexOf(chunk) == row.size() - 1 ? chunk.xt : chunk.x1, (int)bot, style.getFillColor(), style.getBorderThickness(null), style.getBorderPattern(), style.getBorderColor());
+				Insets borderThickness = style.getBorderThickness(null);
+				int chunkJustifiedSpaces = Math.min(countSpaces(chunk), justifiedSpaces - justifiedSpacesUsed);
+				double chunkJustifyOffset = justifiedSpace * justifiedSpacesUsed;
+
+				double rectX0 = chunk.x0 + chunkJustifyOffset;
+				double rectX1 = (chunk == lastChunk ? chunk.xt : chunk.x1) + chunkJustifyOffset + justifiedSpace * chunkJustifiedSpaces;
+
+				renderRectangle(style.getExtGState(), aPage, fillOutput, lineOutput, rectX0, Math.ceil(top), rectX1, (int)bot, style.getFillColor(), borderThickness, style.getBorderPattern(), style.getBorderColor());
 
 				if (style.getHighlightColor() != null)
 				{
-					double x1 = row.indexOf(chunk) == row.size() - 1 ? chunk.xt : chunk.x1;
-
 					fillOutput.println("%s rg", style.getHighlightColor());
-					fillOutput.println("%f %f m", chunk.x0, chunk.yt + style.getAscent());
-					fillOutput.println("%f %f l", x1, chunk.yt + style.getAscent());
-					fillOutput.println("%f %f l", x1, chunk.yt + style.getDescent());
-					fillOutput.println("%f %f l", chunk.x0, chunk.yt + style.getDescent());
+					fillOutput.println("%f %f m", rectX0, chunk.yt + style.getAscent());
+					fillOutput.println("%f %f l", rectX1, chunk.yt + style.getAscent());
+					fillOutput.println("%f %f l", rectX1, chunk.yt + style.getDescent());
+					fillOutput.println("%f %f l", rectX0, chunk.yt + style.getDescent());
 					fillOutput.println("f");
 				}
 
 				String text = chunk.span.getText();
 
-				double offsetX = chunk.x0;
-				double advanceX = chunk.x0;
+				double offsetX = chunk.x0 + borderThickness.left() + chunkJustifyOffset;
+				double advanceX = offsetX;
 				double advanceY = chunk.yt;
 
 				for (int i = 0, prev = -1, curr; i < chunk.length; i++)
@@ -445,17 +495,31 @@ public class Paragraph implements Content, Cloneable
 							textOutput.println("%s RG %s rg", color, color);
 							lastColor = color;
 						}
+						if (style.getExtGState() != lastTextExtGState)
+						{
+							if (style.getExtGState() != null)
+							{
+								textOutput.println("%s gs", aPage.registerExtGState(style.getExtGState()));
+							}
+							lastTextExtGState = style.getExtGState();
+						}
 
 						textOutput.println("BT");
 						textOutput.println("%s %f Tf", style.getIdentity(), style.getSize());
 						textOutput.println("1 0 0 1 0 0 Tm");
 					}
 
- 					textOutput.println("%f %f Td <%s> Tj ", advanceX, advanceY, "%04X".formatted(style.getGlyphIndex(ch)));
+					textOutput.println("%f %f Td <%s> Tj ", advanceX, advanceY, "%04X".formatted(style.getGlyphIndex(ch)));
 
-					advanceX = style.getAdvance(ch);
+					double characterAdvance = style.getAdvance(ch);
+					if (ch == ' ' && justifiedSpacesUsed < justifiedSpaces)
+					{
+						characterAdvance += justifiedSpace;
+						justifiedSpacesUsed++;
+					}
+					advanceX = characterAdvance;
 					advanceY = 0;
-					offsetX += advanceX;
+					offsetX += characterAdvance;
 					prev = curr;
 				}
 
@@ -468,6 +532,13 @@ public class Paragraph implements Content, Cloneable
 
 		textOutput.println("Q");
 		textOutput.println("EMC");
+
+		if (!mWrapText)
+		{
+			fillOutput.println("Q");
+			lineOutput.println("Q");
+			textOutput.println("Q");
+		}
 
 		aOutput.append(fillOutput);
 		aOutput.append(lineOutput);
@@ -485,10 +556,19 @@ public class Paragraph implements Content, Cloneable
 		rows.add(currentRow);
 
 		ArrayList<Span> spans = new ArrayList<>();
+		Set<Span> splitSpans = new HashSet<>();
 
 		if (mLayout == null)
 		{
 			spans.addAll(mSpans);
+			for (Span span : spans)
+			{
+				if (span.getText() != null && !span.getText().isEmpty())
+				{
+					splitSpans.add(span);
+					break;
+				}
+			}
 		}
 		else
 		{
@@ -496,7 +576,16 @@ public class Paragraph implements Content, Cloneable
 			{
 				for (Chunk chunk : row)
 				{
-					spans.add(new Span(chunk.span.getStyle(), chunk.span.getText().substring(chunk.offset, chunk.offset + chunk.length)));
+					Span span = new Span(chunk.span.getStyle(), chunk.span.getText().substring(chunk.offset, chunk.offset + chunk.length));
+					spans.add(span);
+					if (mSplitSpans.contains(chunk.span))
+					{
+						splitSpans.add(span);
+					}
+				}
+				if (!mWrapText && row.lineBreakStyle != null)
+				{
+					spans.add(new Span(row.lineBreakStyle, "\n"));
 				}
 			}
 		}
@@ -508,22 +597,13 @@ public class Paragraph implements Content, Cloneable
 			return;
 		}
 
-		for (int i = 0; i < spans.size(); i++)
-		{
-			if (spans.get(i).getText().contains("\n"))
-			{
-				Span s = spans.remove(i);
-				int j = i;
-				for (String u : s.getText().split("\n"))
-				{
-					Span t = s.clone();
-					t.setText(u);
-					spans.add(j++, t);
-				}
-			}
-		}
+		mSplitSpans = splitSpans;
+		mLayoutLeft = aBoundsLeft;
 
-		double x = aBoundsLeft + mMargins.left();
+		double screenX = aBoundsLeft + mMargins.left();
+		boolean endedWithLineBreak = false;
+		boolean skipLeadingLineFeed = false;
+		boolean skipLeadingSpaces = false;
 
 		for (int spanIndex = 0; spanIndex < spans.size(); spanIndex++)
 		{
@@ -535,55 +615,113 @@ public class Paragraph implements Content, Cloneable
 				continue;
 			}
 
-			for (int offset = 0; offset < span.getText().length();)
+			int firstCharacterOffset = 0;
+			if (skipLeadingLineFeed)
 			{
-				AtomicBoolean oBreakLine = new AtomicBoolean(false);
-				AtomicBoolean oLineEnd = new AtomicBoolean(false);
-
-				int chunkLen = findSpanCutoff(span, offset, x, oBreakLine, oLineEnd, aBoundsRight - mMargins.right(), currentRow.isEmpty());
-
-				if (chunkLen == 0)
+				if (span.getText().isEmpty())
 				{
-					break;
+					continue;
+				}
+				if (span.getText().charAt(0) == '\n')
+				{
+					firstCharacterOffset = 1;
+				}
+				skipLeadingLineFeed = false;
+			}
+
+			for (int charOffset = firstCharacterOffset; charOffset < span.getText().length();)
+			{
+				char currentChar = span.getText().charAt(charOffset);
+				if (skipLeadingSpaces && currentRow.isEmpty() && currentChar == ' ')
+				{
+					charOffset++;
+					continue;
+				}
+				skipLeadingSpaces = false;
+
+				if (currentChar == '\n' || currentChar == '\r')
+				{
+					Insets styleMargins = style.getMargins(null);
+					Insets borderThickness = style.getBorderThickness(null);
+					double emptyLineHeight = styleMargins.vertical() + style.getLineHeight() + borderThickness.vertical();
+					currentRow.minimumHeight = Math.max(currentRow.minimumHeight, emptyLineHeight);
+					currentRow.minimumGap = Math.max(currentRow.minimumGap, style.getLineGap());
+					currentRow.lineBreakStyle = style;
+					currentRow = new Row();
+					currentRow.minimumHeight = emptyLineHeight;
+					currentRow.minimumGap = style.getLineGap();
+					rows.add(currentRow);
+					screenX = aBoundsLeft + mMargins.left();
+					boolean followedByLineFeed = currentChar == '\r' && charOffset + 1 < span.getText().length() && span.getText().charAt(charOffset + 1) == '\n';
+					if (currentChar == '\r' && charOffset + 1 == span.getText().length())
+					{
+						skipLeadingLineFeed = startsWithLineFeed(spans, spanIndex + 1);
+					}
+					charOffset += followedByLineFeed ? 2 : 1;
+					endedWithLineBreak = true;
+					continue;
 				}
 
-				if (chunkLen > 0)
+				AtomicBoolean oBreakLine = new AtomicBoolean(false);
+				Insets borderThickness = style.getBorderThickness(null);
+
+				double x0 = screenX + borderThickness.left();
+				double x1 = aBoundsRight - mMargins.right() - borderThickness.right();
+				int charLen = findSpanCutoff(span, charOffset, x0, oBreakLine, x1, currentRow.isEmpty(), mWrapText);
+
+				if (charLen == 0)
 				{
-					Chunk chunk = new Chunk(x, span, offset, chunkLen, span.getVerticalAlignment() != null ? span.getVerticalAlignment() : mVerticalAlignment);
+					if (!oBreakLine.get())
+					{
+						break;
+					}
+					currentRow.softWrapped = true;
+					currentRow = new Row();
+					rows.add(currentRow);
+					screenX = aBoundsLeft + mMargins.left();
+					skipLeadingSpaces = true;
+					continue;
+				}
+
+				if (charLen > 0)
+				{
+					Chunk chunk = new Chunk(screenX, span, charOffset, charLen, span.getVerticalAlignment() != null ? span.getVerticalAlignment() : mVerticalAlignment);
 					currentRow.add(chunk);
 
-					x += span.getStyle().getBorderThickness(null).horizontal();
+					screenX += borderThickness.horizontal();
 
-					double bestX = x;
-					for (int i = 0; i < chunkLen; i++, offset++)
+					double bestX = screenX;
+					for (int i = 0; i < charLen; i++, charOffset++)
 					{
-						char c = span.getText().charAt(offset);
+						char c = span.getText().charAt(charOffset);
 						if (c < ' ')
 						{
 							c = ' ';
 						}
-						x += style.getAdvance(c);
+						screenX += style.getAdvance(c);
 						if (c != ' ')
 						{
-							bestX = x;
+							bestX = screenX;
 						}
 					}
 
-					chunk.x1 = x;
+					chunk.x1 = screenX;
 					chunk.xt = bestX;
-					chunk.lineEnd = oLineEnd.get();
+					endedWithLineBreak = false;
 				}
 
 				if (oBreakLine.get())
 				{
-					x = aBoundsLeft + mMargins.left();
+					currentRow.softWrapped = true;
+					screenX = aBoundsLeft + mMargins.left();
 					currentRow = new Row();
 					rows.add(currentRow);
+					skipLeadingSpaces = true;
 				}
 			}
 		}
 
-		if (rows.get(rows.size() - 1).isEmpty())
+		if (rows.get(rows.size() - 1).isEmpty() && !endedWithLineBreak)
 		{
 			rows.remove(rows.size() - 1);
 		}
@@ -596,9 +734,9 @@ public class Paragraph implements Content, Cloneable
 		{
 			Row row = mLayout.get(i);
 
-			double rowHeight = 0;
+			double rowHeight = row.minimumHeight;
 			double width = 0;
-			double gap = 0;
+			double gap = row.minimumGap;
 
 			if (i < mLayout.size() - 1)
 			{
@@ -620,6 +758,10 @@ public class Paragraph implements Content, Cloneable
 
 				width += chunk.x1 - chunk.x0;
 			}
+			if (row.isEmpty() && i < mLayout.size() - 1)
+			{
+				rowHeight += gap;
+			}
 
 			row.height = rowHeight;
 			mHeight += rowHeight;
@@ -627,48 +769,61 @@ public class Paragraph implements Content, Cloneable
 		}
 
 		mWidth += mMargins.left() + mMargins.right();
+		if (!mWrapText)
+		{
+			mWidth = Math.min(mWidth, Math.max(0, aBoundsRight - aBoundsLeft));
+		}
+		if (mAlignment == Alignment.SPLIT)
+		{
+			mWidth = Math.max(mWidth, aBoundsRight - aBoundsLeft);
+		}
 	}
 
 
-	private static int findSpanCutoff(Span aSpan, int aTextOffset, double aOffsetX, AtomicBoolean oBreakLine, AtomicBoolean oLineEnd, double aLimitX, boolean aFirstWord)
+	private static boolean startsWithLineFeed(ArrayList<Span> aSpans, int aStartIndex)
 	{
-//		if (aSpan.getText().charAt(aTextOffset) == '\n')
-//		{
-//			oBreakLine.set(true);
-//			oLineEnd.set(true);
-//			return 1;
-//		}
+		for (int i = aStartIndex; i < aSpans.size(); i++)
+		{
+			String text = aSpans.get(i).getText();
+			if (text != null && !text.isEmpty())
+			{
+				return text.charAt(0) == '\n';
+			}
+		}
+		return false;
+	}
 
+
+	private static int findSpanCutoff(Span aSpan, int aTextOffset, double aOffsetX, AtomicBoolean oBreakLine, double aLimitX, boolean aFirstWord, boolean aWrapText)
+	{
 		int len = -1;
 
 		for (int i = 1, limit = aSpan.getText().length() - aTextOffset; i <= limit; i++)
 		{
+			char character = aSpan.getText().charAt(aTextOffset + i - 1);
+			if (character == '\n' || character == '\r')
+			{
+				return i - 1;
+			}
+
+			if (aWrapText && aOffsetX + aSpan.getStyle().measureText(aSpan.getText(), aTextOffset, i) > aLimitX)
+			{
+				oBreakLine.set(true);
+				if (len != -1)
+				{
+					return len;
+				}
+				return aFirstWord ? Math.max(1, i - 1) : 0;
+			}
+
+			if (character == ' ')
+			{
+				len = i;
+			}
+
 			if (i == limit)
 			{
 				return limit;
-			}
-
-			if (aOffsetX + aSpan.getStyle().measureText(aSpan.getText(), aTextOffset, i) > aLimitX)
-			{
-				if (len == -1 && aFirstWord)
-				{
-					len = i - 1;
-				}
-				oBreakLine.set(true);
-				break;
-			}
-
-			char c = aSpan.getText().charAt(aTextOffset + i);
-
-//			if (c == '\n')
-//			{
-//				len = i + 1;
-//				oBreakLine.set(true);
-//				break;
-//			}
-			if (c == ' ' || c == '-' || c == ',' || c == '.' || c == ':' || c == ';' || c == '/')
-			{
-				len = i + 1;
 			}
 		}
 
@@ -676,9 +831,58 @@ public class Paragraph implements Content, Cloneable
 	}
 
 
+	private static int countJustifiableSpaces(Row aRow)
+	{
+		int count = 0;
+		boolean hasTextAfter = false;
+
+		for (int i = aRow.size() - 1; i >= 0; i--)
+		{
+			Chunk chunk = aRow.get(i);
+			String text = chunk.span.getText();
+			for (int j = chunk.offset + chunk.length - 1; j >= chunk.offset; j--)
+			{
+				char c = text.charAt(j);
+				if (c == ' ')
+				{
+					if (hasTextAfter)
+					{
+						count++;
+					}
+				}
+				else
+				{
+					hasTextAfter = true;
+				}
+			}
+		}
+
+		return count;
+	}
+
+
+	private static int countSpaces(Chunk aChunk)
+	{
+		int count = 0;
+		String text = aChunk.span.getText();
+		for (int i = aChunk.offset; i < aChunk.offset + aChunk.length; i++)
+		{
+			if (text.charAt(i) == ' ')
+			{
+				count++;
+			}
+		}
+		return count;
+	}
+
+
 	static class Row extends ArrayList<Chunk>
 	{
 		double height;
+		double minimumHeight;
+		double minimumGap;
+		boolean softWrapped;
+		Style lineBreakStyle;
 	}
 
 
@@ -694,7 +898,6 @@ public class Paragraph implements Content, Cloneable
 		int offset;
 		int length;
 		VerticalAlignment verticalAlignment;
-		boolean lineEnd;
 
 
 		public Chunk(double aX0, Span aSpan, int aOffset, int aLength, VerticalAlignment aVerticalAlignment)
@@ -710,7 +913,7 @@ public class Paragraph implements Content, Cloneable
 		@Override
 		public String toString()
 		{
-			return "Chunk{" + "x0=" + x0 + ", x1=" + x1 + ", y0=" + y0 + ", y1=" + y1 + ", xt=" + xt + ", yt=" + yt + ", offset=" + offset + ", length=" + length + ", verticalAlignment=" + verticalAlignment + ", lineEnd=" + lineEnd + '}';
+			return "Chunk{" + "x0=" + x0 + ", x1=" + x1 + ", y0=" + y0 + ", y1=" + y1 + ", xt=" + xt + ", yt=" + yt + ", offset=" + offset + ", length=" + length + ", verticalAlignment=" + verticalAlignment + '}';
 		}
 	}
 

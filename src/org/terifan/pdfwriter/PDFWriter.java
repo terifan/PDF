@@ -4,7 +4,7 @@ import java.awt.Dimension;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 
 
 public class PDFWriter implements AutoCloseable
@@ -12,7 +12,7 @@ public class PDFWriter implements AutoCloseable
 	private ArrayList<Offset> mObjectOffsets;
 	private ArrayList<Page> mPages;
 	private Output mOutput;
-	private HashMap<Resource, Ref> mFonts;
+	private LinkedHashMap<Resource, Ref> mFonts;
 	protected boolean mCompress;
 
 	public final static Dimension A4_Portrait = new Dimension(595, 842);
@@ -23,7 +23,7 @@ public class PDFWriter implements AutoCloseable
 	{
 		mObjectOffsets = new ArrayList<>();
 		mPages = new ArrayList<>();
-		mFonts = new HashMap<>();
+		mFonts = new LinkedHashMap<>();
 		mCompress = true;
 
 		mOutput = new Output(aOutput);

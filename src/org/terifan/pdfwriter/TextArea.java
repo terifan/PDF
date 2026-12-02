@@ -4,6 +4,12 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import static org.terifan.pdfwriter.Anchor.CENTER;
+import static org.terifan.pdfwriter.Anchor.NORTH;
+import static org.terifan.pdfwriter.Anchor.NORTH_WEST;
+import static org.terifan.pdfwriter.Anchor.SOUTH;
+import static org.terifan.pdfwriter.Anchor.SOUTH_WEST;
+import static org.terifan.pdfwriter.Anchor.WEST;
 import static org.terifan.pdfwriter.Utilities.renderRectangle;
 
 
@@ -73,7 +79,7 @@ public class TextArea implements Producer
 		ByteArrayOutputStream baos = new ByteArrayOutputStream();
 		Output content = new Output(baos);
 
-		renderRectangle(content, content, mBoundsLeft, mBoundsTop, mBoundsRight, mBoundsBottom, mBackground, null, null);
+		renderRectangle(null, aPage, content, content, mBoundsLeft, mBoundsTop, mBoundsRight, mBoundsBottom, mBackground, null, null);
 
 		double width = 0;
 		double height = 0;
@@ -90,13 +96,16 @@ public class TextArea implements Producer
 			case SOUTH:
 			case SOUTH_EAST:
 			case SOUTH_WEST:
-				boundsTop = mBoundsBottom + height + 1; // todo: +1 is because rounding errors
+				boundsTop = mBoundsBottom + height;
 				break;
 			case CENTER:
 			case WEST:
 			case EAST:
 				boundsTop = (mBoundsBottom + mBoundsTop + height) / 2;
 				break;
+			case NORTH:
+			case NORTH_EAST:
+			case NORTH_WEST:
 			default:
 				boundsTop = mBoundsTop;
 				break;
@@ -108,13 +117,16 @@ public class TextArea implements Producer
 			case NORTH_EAST:
 			case EAST:
 			case SOUTH_EAST:
-				boundsLeft = mBoundsRight - width - 1; // todo: -1 is because rounding errors
+				boundsLeft = mBoundsRight - width;
 				break;
 			case CENTER:
 			case NORTH:
 			case SOUTH:
 				boundsLeft = (mBoundsLeft + mBoundsRight - width) / 2;
 				break;
+			case WEST:
+			case NORTH_WEST:
+			case SOUTH_WEST:
 			default:
 				boundsLeft = mBoundsLeft;
 				break;
@@ -122,15 +134,10 @@ public class TextArea implements Producer
 
 		if (!mParagraphs.isEmpty())
 		{
-//			content.println("q");
-
 			for (Paragraph paragraph : mParagraphs)
 			{
-				boundsTop = paragraph.produce(aPDFWriter, content, aPage, boundsTop, boundsLeft, mBoundsBottom, mBoundsRight);
+				boundsTop = paragraph.produce(aPDFWriter, content, aPage, boundsTop, boundsLeft, Math.max(mBoundsBottom, boundsTop - height), Math.min(mBoundsRight, boundsLeft + width));
 			}
-
-//			content.println("Q");
-//			content.println("EMC");
 		}
 
 		return baos.toString();
